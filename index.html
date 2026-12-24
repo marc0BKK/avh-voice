@@ -1,0 +1,132 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex">
+<title>Voice note</title>
+<style>
+  *{box-sizing:border-box}
+  html,body{height:100%}
+  body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;background:#f4f2ee;color:#222;
+    display:flex;flex-direction:column}
+  header{background:#2f4a3a;color:#fff;padding:16px;padding-top:max(16px,env(safe-area-inset-top))}
+  header .k{font-size:13px;opacity:.8;margin:0}
+  header h1{margin:4px 0 0;font-size:20px}
+  main{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:20px;gap:18px;text-align:center}
+  #big{width:160px;height:160px;border-radius:50%;border:0;background:#c0392b;color:#fff;font-size:20px;font-weight:700;
+    box-shadow:0 6px 18px rgba(192,57,43,.35);cursor:pointer;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px}
+  #big .ic{font-size:44px;line-height:1}
+  #big.stop{background:#2f4a3a;box-shadow:0 6px 18px rgba(47,74,58,.35)}
+  #big.stop .ic{animation:pulse 1s infinite}
+  @keyframes pulse{50%{opacity:.35}}
+  #big:disabled{opacity:.4}
+  #timer{font-size:28px;font-variant-numeric:tabular-nums;min-height:34px}
+  #msg{font-size:16px;color:#555;max-width:340px;min-height:22px}
+  .ok{color:#1d6b33!important;font-weight:600}
+  .bad{color:#a12d22!important;font-weight:600}
+  audio{width:100%;max-width:360px}
+  .row{display:flex;gap:10px;flex-wrap:wrap;justify-content:center}
+  .btn{border:0;border-radius:12px;padding:14px 22px;font-size:17px;font-weight:600;background:#e7ece8;color:#2f4a3a;cursor:pointer}
+  .btn.main{background:#2f4a3a;color:#fff}
+  .hide{display:none!important}
+</style>
+</head>
+<body>
+<header>
+  <p class="k">🎤 Voice note for</p>
+  <h1 id="label">Issue</h1>
+</header>
+<main>
+  <button id="big"><span class="ic">🎤</span><span id="bigTxt">Record</span></button>
+  <div id="timer"></div>
+  <div id="msg">Tap Record and speak. Max 1 minute.</div>
+  <audio id="player" controls class="hide"></audio>
+  <div class="row">
+    <button class="btn hide" id="again">↺ Record again</button>
+    <button class="btn main hide" id="send">Send ✓</button>
+  </div>
+  <div class="row">
+    <button class="btn hide" id="back">← Back to the check</button>
+  </div>
+</main>
+<script>
+/* Upload address: the AVH script that receives the note. Change it here for the real app. */
+var ENDPOINT = 'https://script.google.com/macros/s/AKfycbxC9h9gyjqN9zh8dijoNlmbUhI5svY-cXiodDJ1ANrKtMO_2mO7p-LLZ0lj34TAGmOisg/exec';
+var MAX_S = 60;
+
+var P = new URLSearchParams(location.search);
+var ID = (P.get('id')||'').replace(/[^\w-]/g,'').slice(0,64);
+var LABEL = (P.get('label')||'').slice(0,80);
+function $(i){return document.getElementById(i)}
+$('label').textContent = LABEL || 'Issue';
+document.title = 'Voice note · ' + (LABEL||'Issue');
+
+var rec=null, stream=null, chunks=[], t0=0, tick=null, blob=null, secs=0;
+function msg(t,c){ var m=$('msg'); m.textContent=t; m.className=c||''; }
+function show(id,on){ $(id).classList.toggle('hide',!on); }
+function pickType(){
+  var t=['audio/mp4','audio/webm;codecs=opus','audio/webm','audio/ogg;codecs=opus'];
+  for(var i=0;i<t.length;i++) if(window.MediaRecorder && MediaRecorder.isTypeSupported && MediaRecorder.isTypeSupported(t[i])) return t[i];
+  return '';
+}
+if(!ID){ msg('This link is missing the issue. Go back and tap the 🎤 button again.','bad'); $('big').disabled=true; }
+
+function start(){
+  if(!navigator.mediaDevices || !window.MediaRecorder){ msg('This browser cannot record. Open the link in Safari or Chrome.','bad'); return; }
+  msg('Allow the microphone if the phone asks…');
+  navigator.mediaDevices.getUserMedia({audio:true}).then(function(s){
+    stream=s; chunks=[];
+    var type=pickType(), opt={audioBitsPerSecond:48000}; if(type) opt.mimeType=type;
+    try{ rec=new MediaRecorder(s,opt); }catch(e){ rec=new MediaRecorder(s); }
+    rec.ondataavailable=function(e){ if(e.data&&e.data.size) chunks.push(e.data); };
+    rec.onstop=stopped;
+    rec.start(); t0=Date.now();
+    $('big').classList.add('stop'); $('bigTxt').textContent='Stop';
+    show('player',false); show('again',false); show('send',false);
+    msg('Recording… speak now.');
+    tick=setInterval(function(){ secs=Math.floor((Date.now()-t0)/1000);
+      $('timer').textContent='0:'+(secs<10?'0':'')+secs+' / 1:00'; if(secs>=MAX_S) rec.stop(); },200);
+  }).catch(function(err){
+    msg('Microphone blocked ('+((err&&err.name)||'error')+'). Allow it in the phone settings for this browser, then try again.','bad');
+  });
+}
+function stopped(){
+  clearInterval(tick);
+  stream.getTracks().forEach(function(t){t.stop();});
+  secs=Math.max(1,Math.round((Date.now()-t0)/1000));
+  blob=new Blob(chunks,{type:rec.mimeType||'audio/mp4'});
+  $('player').src=URL.createObjectURL(blob);
+  $('big').classList.remove('stop'); $('bigTxt').textContent='Record'; $('big').classList.add('hide');
+  $('timer').textContent=secs+' s · '+Math.round(blob.size/1024)+' KB';
+  show('player',true); show('again',true); show('send',true);
+  msg('Listen, then tap Send.');
+}
+$('big').onclick=function(){ if(rec && rec.state==='recording') rec.stop(); else start(); };
+$('again').onclick=function(){ blob=null; $('big').classList.remove('hide'); show('player',false); show('again',false); show('send',false); $('timer').textContent=''; start(); };
+$('send').onclick=function(){
+  if(!blob) return;
+  $('send').disabled=true; $('again').disabled=true; msg('Sending…');
+  var fr=new FileReader();
+  fr.onload=function(){
+    var body=JSON.stringify({id:ID, label:LABEL, secs:secs, type:blob.type, data:fr.result});
+    fetch(ENDPOINT,{method:'POST',body:body}).then(function(r){return r.json();}).then(function(r){
+      if(!r || !r.ok) throw new Error((r&&r.error)||'not saved');
+      msg('✅ Sent. Going back to the check…','ok');
+      show('send',false); show('again',false); show('back',true);
+      setTimeout(goBack,1200);
+    }).catch(function(e){
+      msg('❌ Not sent ('+(e.message||e)+'). Check the Wi-Fi and tap Send again.','bad');
+      $('send').disabled=false; $('again').disabled=false;
+    });
+  };
+  fr.readAsDataURL(blob);
+};
+function goBack(){
+  window.close();
+  setTimeout(function(){ msg('✅ Sent. You can close this tab and go back to the check.','ok'); },400);
+}
+$('back').onclick=goBack;
+</script>
+</body>
+</html>
